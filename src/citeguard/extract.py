@@ -60,13 +60,18 @@ _COMMIT_RE = re.compile(
 # owner/repo#issue — accepts both the "shortcut" form and full URLs.
 #
 # The full `github.com/...` URL form is unconditional.  The bare
-# `owner/repo#N` shortcut, however, must be left-anchored: it may only fire at
-# the start of the string or immediately after whitespace.  Without that
-# anchor any `<word>/<word>#<digits>` substring matched — so a DOI fragment
-# like `10.1145/3460120#2` or prose like `results/table#3` was mis-extracted
-# as a gh_issue, sent to the GitHub API, and flagged as a fabricated citation.
+# `owner/repo#N` shortcut must not be the suffix of a longer path/identifier
+# token: it may fire only where the preceding character is not a word
+# character, `.`, `/` or `-`.  Without that guard any `<word>/<word>#<digits>`
+# substring matched — so a DOI fragment like `10.1145/3460120#2` or a path like
+# `results/table#3` was mis-extracted as a gh_issue, sent to the GitHub API and
+# flagged as a fabricated citation.  A whitespace-only lookbehind fixed that
+# over-match but also silently dropped the way prose punctuates a reference —
+# `(owner/repo#123)`, `[owner/repo#12]`, `` `owner/repo#5` `` — so the guard
+# rejects path characters instead (`(?<![\w./-])`), which keeps every
+# over-match case in tests/fixtures/gh_issue_overmatch.jsonl rejected.
 _GH_ISSUE_RE = re.compile(
-    r"""(?:(?:https?://)?github\.com/|(?<=\s)|^)        # github URL, or left-anchor (BOS / after whitespace)
+    r"""(?:(?:https?://)?github\.com/|(?<![\w./-]))     # github URL, or not preceded by a path/identifier char
         ([A-Za-z0-9][A-Za-z0-9_-]{0,38})                 # owner (no '.' — rejects DOI/domain owners)
         /
         ([A-Za-z0-9][A-Za-z0-9._-]{0,99})                 # repo
@@ -82,12 +87,22 @@ def _read_pdf(path: Path) -> str:
     """Return concatenated text-layer contents of a PDF.
 
     Scans without OCR; PDFs without a text layer are out of scope (see plan §6).
+    A PDF that cannot be parsed at all is an input error, but pypdf raises its
+    own `PyPdfError` hierarchy rather than `OSError`; translate it here so the
+    CLI can map it to exit 2 (usage-or-IO) instead of letting a traceback escape
+    as exit 1, which CI mode would read as a threshold failure.
     """
     from pypdf import PdfReader  # local import keeps non-PDF flows fast
+    from pypdf.errors import PyPdfError
 
-    reader = PdfReader(str(path))
+    try:
+        reader = PdfReader(str(path))
+        pages = list(reader.pages)
+    except (PyPdfError, OSError) as exc:
+        raise OSError(f"cannot read PDF {path}: {exc}") from exc
+
     chunks: list[str] = []
-    for page in reader.pages:
+    for page in pages:
         try:
             chunks.append(page.extract_text() or "")
         except Exception:

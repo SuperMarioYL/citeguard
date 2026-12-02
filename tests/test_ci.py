@@ -538,3 +538,88 @@ def test_job_summary_escapes_pipe_and_newline_in_degraded_note():
     summary = ci_mod.render_job_summary([result], fail_on="degraded", max_misses=0, failed=True)
     assert "HTTP error \\| timeout second line" in summary
     assert "\nsecond line" not in summary
+
+
+# ---------- v0.11.0: fix-verify-json-io-error-exit-2 -----------------------
+#
+# cmd_verify called report.write_json without the try/except OSError guard that
+# _run_full uses, so a bad --json path exited 1 with a traceback instead of the
+# documented exit 2 (usage-or-IO).  Exit 1 is indistinguishable from a threshold
+# failure to the composite Action.
+
+
+def test_cli_verify_json_io_error_exits_usage(tmp_path, monkeypatch):
+    paper = tmp_path / "paper.md"
+    paper.write_text("DOI: 10.1145/3460120.\n", encoding="utf-8")
+
+    async def _no_network(citations, cache, concurrency=8):  # noqa: ARG001
+        return []
+
+    monkeypatch.setattr(cli_mod, "_verify_batch", _no_network)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli_main,
+        ["verify", str(paper), "--json", str(tmp_path / "missing" / "out.json"), "--no-cache"],
+    )
+    assert result.exit_code == ci_mod.EXIT_USAGE
+    assert "cannot write JSON sidecar" in result.output
+
+
+def test_cli_verify_json_writes_sidecar_when_path_is_valid(tmp_path, monkeypatch):
+    paper = tmp_path / "paper.md"
+    paper.write_text("DOI: 10.1145/3460120.\n", encoding="utf-8")
+
+    async def _no_network(citations, cache, concurrency=8):  # noqa: ARG001
+        return []
+
+    monkeypatch.setattr(cli_mod, "_verify_batch", _no_network)
+
+    out = tmp_path / "sidecar.json"
+    runner = CliRunner()
+    result = runner.invoke(cli_main, ["verify", str(paper), "--json", str(out), "--no-cache"])
+    assert result.exit_code == 0, result.output
+    assert out.exists()
+
+
+# ---------- v0.11.0: fix-malformed-input-exit-2 ---------------------------
+#
+# PdfReader ran outside the per-page guard and pypdf's PyPdfError hierarchy is
+# not OSError, so a malformed .pdf produced a traceback and exit 1 in every CLI
+# form (default / extract / verify / --changed-only).  In CI mode exit 1 is read
+# as a threshold failure and `failed` is never written, so the Action's Enforce
+# step reported a green check — a false green.  Input parse errors now exit 2.
+
+
+def _write_malformed_pdf(tmp_path: Path) -> Path:
+    bad = tmp_path / "malformed.pdf"
+    bad.write_text("this is not a pdf\n", encoding="utf-8")
+    return bad
+
+
+def test_cli_default_malformed_pdf_exits_usage(tmp_path):
+    bad = _write_malformed_pdf(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(cli_main, [str(bad)])
+    assert result.exit_code == ci_mod.EXIT_USAGE, result.output
+    assert "cannot read" in result.output
+
+
+def test_cli_extract_malformed_pdf_exits_usage(tmp_path):
+    bad = _write_malformed_pdf(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(cli_main, ["extract", str(bad)])
+    assert result.exit_code == ci_mod.EXIT_USAGE, result.output
+    assert "cannot read" in result.output
+
+
+def test_cli_ci_malformed_pdf_exits_usage(tmp_path):
+    bad = _write_malformed_pdf(tmp_path)
+    diff = _write_diff_file(tmp_path, [str(bad)])
+    runner = CliRunner()
+    result = runner.invoke(
+        cli_main,
+        ["--changed-only", str(diff), "--paths", "**/*.pdf", "--no-cache"],
+    )
+    assert result.exit_code == ci_mod.EXIT_USAGE, result.output
+    assert "cannot read changed file" in result.output

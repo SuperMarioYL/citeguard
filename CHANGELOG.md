@@ -4,6 +4,64 @@ All notable changes to CiteGuard will be documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver per
 [SemVer 2.0](https://semver.org/).
 
+## [0.11.0] — 2026-12-03
+
+Correctness release.  Four fixes from the autonomous grill's deep read of the
+shipped v0.10.0 source, each empirically reproduced against the shipped tree,
+plus the version lockstep and a refreshed demo record.  Three of the four sit
+directly on CiteGuard's core promise — a verification record a reviewer can
+trust and a CI check that fails closed rather than silently turning green.  No
+new audience / distribution channel / out-of-scope expansion.
+
+### Fixed
+- **Markdown table cells escape the backslash before the pipe**
+  (`fix-markdown-cell-backslash-escape`).  v0.10.0 made registry-supplied text
+  safe against `|` and newlines, but `md_cell` never escaped the backslash that
+  is Markdown's own escape character: text already containing `\|` became
+  `\\|` (an even backslash run plus a pipe), which GFM parses as a literal
+  backslash followed by an *unescaped* column separator, so the row split
+  anyway.  A registry title carrying LaTeX math makes this reachable.
+  Reproduced on v0.10.0: `md_cell(r"a \| b")` returned `a \\| b` (5 GFM cells
+  instead of 4).  The helper now doubles backslashes first, then escapes pipes,
+  so `to_markdown` and `render_job_summary` both inherit the corrected rule.
+- **`citeguard verify --json` exits 2 on a write error** (`fix-verify-json-io-error-exit-2`).
+  v0.10.0 guarded every output side it knew about, but `cmd_verify` still called
+  `report.write_json` unguarded: `citeguard verify paper.md --json
+  /nonexistent/out.json` raised `FileNotFoundError` and exited 1 instead of the
+  documented 2 (usage-or-IO).  Exit 1 is indistinguishable from a threshold
+  failure to the composite Action.  The sidecar write now prints the same
+  `error: cannot write JSON sidecar` line `_run_full` uses and exits 2.
+- **A malformed PDF is a clean exit 2, not an exit-1 traceback**
+  (`fix-malformed-input-exit-2`).  `PdfReader` ran outside the per-page guard
+  and pypdf's `PyPdfError` hierarchy is not `OSError`, so a corrupt `.pdf`
+  escaped as a traceback and exit 1 from the default form, `extract`, `verify`
+  and `--changed-only`.  In CI mode exit 1 is read as a threshold failure and
+  `failed` is never written, so the Action's Enforce step reported a green
+  check — a false green.  Reproduced on v0.10.0: `citeguard bad.pdf` →
+  `pypdf.errors.PdfStreamError: Stream has ended unexpectedly`, exit 1.  PDF
+  parse failures are now translated to `OSError` at the extractor boundary and
+  every CLI input call site maps `OSError` to `EXIT_USAGE`.
+- **`owner/repo#N` shortcuts extract in punctuation context**
+  (`fix-parenthesized-gh-issue-anchor`).  The bare shortcut was left-anchored
+  to only start-of-string or whitespace, so the way prose punctuates a
+  reference — `(owner/repo#123)`, `[owner/repo#12]`, `` `owner/repo#5` ``,
+  `"owner/repo#7"` — produced zero citations and was silently dropped.
+  Reproduced on v0.10.0: `extract_citations("(curl/curl#12604)")` → `[]`.  The
+  guard now rejects only path/identifier characters (`(?<![\w./-])`); the v0.4
+  over-match class (`10.1145/3460120#2`, `build/results/table#3`,
+  `example.com/docs#2`) stays rejected, verified against every case in
+  `tests/fixtures/gh_issue_overmatch.jsonl`.
+
+### Changed
+- **Every version surface moves to 0.11.0 in lockstep, and the demo record is
+  refreshed** (`quality-version-lockstep-0-11-0`).  pyproject, `__init__.py`,
+  `action.yml`, both README badges, `web/site.json` (`content_version` and the
+  demo `tag`) and the `docs/write_content.py` generator literals now agree, as
+  do the consumer pins in `examples/citeguard-action.yml` and
+  `docs/github-action.md`.  `docs/demo-results.json` was stale at 0.9.0; it (and
+  its `web/assets/` copy) is re-recorded from a real `citeguard extract` run,
+  with the verbatim output copied rather than fabricated.
+
 ## [0.10.0] — 2026-10-27
 
 Correctness + release-hygiene release.  Three fixes from the autonomous grill's

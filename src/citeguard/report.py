@@ -32,8 +32,22 @@ def md_cell(text: str) -> str:
     problem the terminal renderer already handles by building a plain
     `rich.text.Text`.  Collapse CR/LF to spaces and backslash-escape pipes so
     registry output cannot restructure the table.
+
+    Backslash is Markdown's own escape character, so it has to be doubled
+    *before* the pipe is escaped.  Escaping the pipe first turns an existing
+    `\\|` into `\\\\|` (an even backslash run followed by a pipe), which GFM
+    parses as a literal backslash plus an *unescaped* column separator — the
+    row breaks anyway.  Registry titles routinely carry backslashes (LaTeX
+    math such as `\\alpha`).
     """
-    return text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("|", "\\|")
+    escaped = (
+        text.replace("\r\n", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .replace("\\", "\\\\")
+        .replace("|", "\\|")
+    )
+    return escaped
 
 
 def render_terminal(results: Iterable[VerifyResult], console: Console | None = None) -> None:

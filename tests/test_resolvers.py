@@ -788,3 +788,75 @@ def test_to_markdown_collapses_newline_in_degraded_note():
     md = to_markdown([_degraded_with_note("HTTP error | timeout\nsecond line")])
     assert "HTTP error \\| timeout second line" in md
     assert "\nsecond line" not in md
+
+
+# ---------- v0.11.0: fix-markdown-cell-backslash-escape -------------------
+#
+# md_cell collapsed CR/LF and escaped `|` but never escaped the backslash that
+# is Markdown's own escape character.  Registry text already containing `\|`
+# became `\\|` (two backslashes + pipe), which GFM reads as a literal backslash
+# followed by an *unescaped* column separator — the row breaks, which is what
+# the v0.10.0 escaping fix was meant to prevent.  LaTeX math in a paper title
+# (`\alpha`) makes this reachable untrusted text.
+
+
+def _gfm_cells(row: str) -> list[str]:
+    """Split a Markdown table row on pipes not escaped by an odd backslash run."""
+    cells: list[str] = []
+    current = ""
+    backslashes = 0
+    for ch in row:
+        if ch == "\\":
+            backslashes += 1
+            current += ch
+            continue
+        if ch == "|" and backslashes % 2 == 0:
+            cells.append(current)
+            current = ""
+        else:
+            current += ch
+        backslashes = 0
+    cells.append(current)
+    return cells
+
+
+def test_md_cell_doubles_backslash_before_escaping_pipe():
+    from citeguard.report import md_cell
+
+    assert md_cell(r"a \| b") == r"a \\\| b"
+    # Escaping order is backslash first, then pipe: the pipe is preceded by an
+    # odd backslash run, so GFM treats it as escaped, not a delimiter.
+    assert _gfm_cells("| " + md_cell(r"a \| b") + " |") == ["", r" a \\\| b ", ""]
+
+
+def test_to_markdown_escapes_backslash_before_pipe():
+    md = to_markdown([_miss_with_title(r"A \| B study of things")])
+    row = next(line for line in md.splitlines() if "study of things" in line)
+    # 2 outer empties + Status/Kind/Identifier/Registry/Evidence = 7 parts.
+    assert len(_gfm_cells(row)) == 7
+    assert r"≈ A \\\| B study of things" in md
+
+
+# ---------- v0.11.0: fix-parenthesized-gh-issue-anchor ---------------------
+#
+# The owner/repo#N shortcut was left-anchored to only BOS / whitespace, so the
+# way prose usually punctuates a reference — (owner/repo#123), [owner/repo#12],
+# `owner/repo#5`, "owner/repo#7" — produced zero citations and was silently
+# dropped.  The guard now rejects only path/identifier characters, so those
+# contexts extract while the v0.4 over-match class stays rejected (see
+# tests/fixtures/gh_issue_overmatch.jsonl).
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("(curl/curl#12604)", "curl/curl#12604"),
+        ("[owner/repo#12]", "owner/repo#12"),
+        ("`owner/repo#5`", "owner/repo#5"),
+        ('"owner/repo#7"', "owner/repo#7"),
+        ("The (foo/bar#9).", "foo/bar#9"),
+    ],
+)
+def test_gh_issue_shortcut_in_punctuation_context(text, expected):
+    gh = [c.identifier for c in extract_citations(text) if c.kind == "gh_issue"]
+    assert gh == [expected]

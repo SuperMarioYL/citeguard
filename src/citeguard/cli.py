@@ -260,11 +260,28 @@ def main(
     _run_full(path, json_out, md_out, no_cache, strict)
 
 
+def _extract_or_exit(path: Path) -> list[Citation]:
+    """Read and extract PATH, mapping any input I/O error to exit 2.
+
+    Every input side of the CLI shares the 0/1/2 contract: a file that exists
+    but cannot be decoded (a corrupt PDF is translated to `OSError` in
+    ``extract._read_pdf``) is a usage-or-IO error, not a threshold failure.  A
+    raw traceback would exit 1, which the composite Action cannot distinguish
+    from ``--fail-on`` tripping (and since ``failed`` is never written, it
+    reports a green check).
+    """
+    try:
+        return extract_from_path(path)
+    except OSError as exc:
+        _CONSOLE.print(f"[red]error:[/red] cannot read {path}: {exc}")
+        sys.exit(ci_mod.EXIT_USAGE)
+
+
 @main.command("extract")
 @click.argument("path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 def cmd_extract(path: Path) -> None:
     """Print every citation found in PATH as JSON (no network)."""
-    citations = extract_from_path(path)
+    citations = _extract_or_exit(path)
     click.echo("[\n  " + ",\n  ".join(c.model_dump_json() for c in citations) + "\n]")
 
 
@@ -275,7 +292,7 @@ def cmd_extract(path: Path) -> None:
 @click.option("--json", "json_out", type=click.Path(dir_okay=False, path_type=Path))
 def cmd_verify(path: Path, no_cache: bool, no_report: bool, json_out: Path | None) -> None:
     """Verify PATH and optionally write a JSON sidecar."""
-    citations = extract_from_path(path)
+    citations = _extract_or_exit(path)
     cache = None if no_cache else RegistryCache()
     results = asyncio.run(_verify_batch(citations, cache))
     if not no_report:
@@ -286,7 +303,11 @@ def cmd_verify(path: Path, no_cache: bool, no_report: bool, json_out: Path | Non
         degraded = sum(1 for r in results if r.status == "degraded")
         click.echo(f"{hit} hit · {miss} miss · {degraded} degraded")
     if json_out:
-        write_json(results, json_out)
+        try:
+            write_json(results, json_out)
+        except OSError as exc:
+            _CONSOLE.print(f"[red]error:[/red] cannot write JSON sidecar {json_out}: {exc}")
+            sys.exit(ci_mod.EXIT_USAGE)
 
 
 def _run_full(
@@ -296,7 +317,7 @@ def _run_full(
     no_cache: bool,
     strict: bool,
 ) -> None:
-    citations = extract_from_path(path)
+    citations = _extract_or_exit(path)
     if not citations:
         _CONSOLE.print(f"[yellow]No citations found in {path}.[/yellow]")
         return
