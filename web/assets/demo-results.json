@@ -1,6 +1,6 @@
 {
-  "version": "0.9.0",
-  "source_commit": "6d431536d49b675d563c0d10dd2f9f1fe55dbd1e",
+  "version": "0.11.0",
+  "source_commit": "1d0a97ea0717105546769cc06c631fcdb73c9feb",
   "runtime": "Python 3.12.13",
   "scope": "Offline identifier extraction only. Inputs are illustrative text; no registry queries or mocked verification results were used.",
   "inputs": [
@@ -43,7 +43,7 @@
   "verification_steps": [
     {
       "command": ".venv/bin/citeguard --version",
-      "output": "citeguard, version 0.9.0\n",
+      "output": "citeguard, version 0.11.0\n",
       "stderr": "",
       "exit_code": 0
     },
